@@ -386,6 +386,48 @@ class AlkaliAtom(object):
             os.path.join(self.dataFolder, self.precalculatedDB), timeout=30
         )
 
+    def _updateTable(self, table, columns, rows, index=None):
+        """
+        Stores the rows from a data file, unless the table already holds them.
+
+        Other processes that use the same database see either the complete old
+        table or the complete new one.
+
+        Args:
+            table (str): name of the table
+            columns (str): SQL definition of the columns, in parentheses
+            rows (list): rows that the table should hold
+            index (str): optional SQL statement that creates an index
+        """
+        rows = [tuple(row) for row in rows]
+
+        def isCurrent():
+            try:
+                stored = self.conn.execute(
+                    "SELECT * FROM %s ORDER BY rowid" % table
+                )
+                return stored.fetchall() == rows
+            except sqlite3.OperationalError:  # there is no such table yet
+                return False
+
+        if isCurrent():
+            return
+        with self.conn:  # commits at the end, or rolls back after an error
+            self.conn.execute("BEGIN IMMEDIATE")
+            # another process may have replaced the table in the meantime
+            if isCurrent():
+                return
+            self.conn.execute("DROP TABLE IF EXISTS %s" % table)
+            self.conn.execute("CREATE TABLE %s %s" % (table, columns))
+            if index is not None:
+                self.conn.execute(index)
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO %s VALUES (%s)"
+                    % (table, ",".join("?" * len(rows[0]))),
+                    rows,
+                )
+
     def getPressure(self, temperature: float) -> float:
         """Vapour pressure (in Pa) at given temperature
 
@@ -2314,33 +2356,24 @@ class AlkaliAtom(object):
         return sqrt(8.0 * C_k * temperature / (pi * self.mass))
 
     def _readHFSdata(self):
-        c = self.conn.cursor()
-        c.execute("""DROP TABLE IF EXISTS hfsDataAB""")
-        c.execute(
-            """SELECT COUNT(*) FROM sqlite_master
-                 WHERE type='table' AND name='hfsDataAB';"""
-        )
-        if c.fetchone()[0] == 0:
-            # create table
-            c.execute(
-                """CREATE TABLE IF NOT EXISTS hfsDataAB
-                (n TINYINT UNSIGNED, l TINYINT UNSIGNED, j_x2 TINYINT UNSIGNED,
+        self._updateTable(
+            "hfsDataAB",
+            """(n TINYINT UNSIGNED, l TINYINT UNSIGNED, j_x2 TINYINT UNSIGNED,
                 hfsA DOUBLE, hfsB DOUBLE,
                 errorA DOUBLE, errorB DOUBLE,
                 typeOfSource TINYINT,
                 comment TINYTEXT,
                 ref TINYTEXT,
                 refdoi TINYTEXT
-                );"""
-            )
-            c.execute(
-                """CREATE INDEX compositeIndexHFS
-                ON hfsDataAB (n,l,j_x2);"""
-            )
-        self.conn.commit()
+                )""",
+            self._parseHFSdata(),
+            """CREATE INDEX compositeIndexHFS
+                ON hfsDataAB (n,l,j_x2)""",
+        )
 
+    def _parseHFSdata(self):
         if self.hyperfineStructureData == "":
-            return 0  # no file specified for literature values
+            return []  # no file specified for literature values
 
         try:
             fn = open(
@@ -2362,7 +2395,7 @@ class AlkaliAtom(object):
                     B = float(row[4])
                     errorA = float(row[5])
                     errorB = float(row[6])
-                    typeOfSource = row[7]
+                    typeOfSource = int(row[7])
                     comment = row[8]
                     ref = row[9]
                     refdoi = row[10]
@@ -2385,24 +2418,7 @@ class AlkaliAtom(object):
                 count += 1
 
             fn.close()
-            try:
-                if count > 1:
-                    c.executemany(
-                        """INSERT INTO hfsDataAB
-                                        VALUES (?,?,?,?,?,
-                                                ?, ?,
-                                                ?,?,?,?)""",
-                        literatureHFS,
-                    )
-                    self.conn.commit()
-            except sqlite3.Error as e:
-                if count > 0:
-                    print(
-                        "Error while loading precalculated values "
-                        "into the database"
-                    )
-                    print(e)
-                    return
+            return literatureHFS
 
         except IOError as e:
             print(
@@ -2410,21 +2426,12 @@ class AlkaliAtom(object):
                 + self.hyperfineStructureData
             )
             print(e)
+            return []
 
     def _readLiteratureValues(self):
-        # clear previously saved results, since literature file
-        # might have been updated in the meantime
-        c = self.conn.cursor()
-        c.execute("""DROP TABLE IF EXISTS literatureDME""")
-        c.execute(
-            """SELECT COUNT(*) FROM sqlite_master
-                        WHERE type='table' AND name='literatureDME';"""
-        )
-        if c.fetchone()[0] == 0:
-            # create table
-            c.execute(
-                """CREATE TABLE IF NOT EXISTS literatureDME
-             (n1 TINYINT UNSIGNED, l1 TINYINT UNSIGNED, j1_x2 TINYINT UNSIGNED,
+        self._updateTable(
+            "literatureDME",
+            """(n1 TINYINT UNSIGNED, l1 TINYINT UNSIGNED, j1_x2 TINYINT UNSIGNED,
              n2 TINYINT UNSIGNED, l2 TINYINT UNSIGNED, j2_x2 TINYINT UNSIGNED,
              dme DOUBLE,
              typeOfSource TINYINT,
@@ -2432,16 +2439,15 @@ class AlkaliAtom(object):
              comment TINYTEXT,
              ref TINYTEXT,
              refdoi TINYTEXT
-            );"""
-            )
-            c.execute(
-                """CREATE INDEX compositeIndex
-            ON literatureDME (n1,l1,j1_x2,n2,l2,j2_x2); """
-            )
-        self.conn.commit()
+            )""",
+            self._parseLiteratureValues(),
+            """CREATE INDEX compositeIndex
+            ON literatureDME (n1,l1,j1_x2,n2,l2,j2_x2)""",
+        )
 
+    def _parseLiteratureValues(self):
         if self.literatureDMEfilename == "":
-            return 0  # no file specified for literature values
+            return []  # no file specified for literature values
 
         try:
             fn = open(
@@ -2510,24 +2516,7 @@ class AlkaliAtom(object):
                     )
                 i += 1
             fn.close()
-
-            try:
-                if i > 1:
-                    c.executemany(
-                        """INSERT INTO literatureDME
-                                        VALUES (?,?,?,?,?,?,?,
-                                                ?,?,?,?,?)""",
-                        literatureDME,
-                    )
-                    self.conn.commit()
-            except sqlite3.Error as e:
-                if i > 0:
-                    print(
-                        "Error while loading precalculated values "
-                        "into the database"
-                    )
-                    print(e)
-                    exit()
+            return literatureDME
 
         except IOError as e:
             print(
@@ -2535,6 +2524,7 @@ class AlkaliAtom(object):
                 + self.literatureDMEfilename
             )
             print(e)
+            return []
 
     def getLiteratureDME(
         self,

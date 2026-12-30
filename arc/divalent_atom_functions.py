@@ -468,19 +468,9 @@ class DivalentAtom(AlkaliAtom):
         return dipoleElement
 
     def _readLiteratureValues(self):
-        # clear previously saved results, since literature file
-        # might have been updated in the meantime
-        c = self.conn.cursor()
-        c.execute("""DROP TABLE IF EXISTS literatureDME""")
-        c.execute(
-            """SELECT COUNT(*) FROM sqlite_master
-                        WHERE type='table' AND name='literatureDME';"""
-        )
-        if c.fetchone()[0] == 0:
-            # create table
-            c.execute(
-                """CREATE TABLE IF NOT EXISTS literatureDME
-             (n1 TINYINT UNSIGNED, l1 TINYINT UNSIGNED, j1 TINYINT UNSIGNED,
+        self._updateTable(
+            "literatureDME",
+            """(n1 TINYINT UNSIGNED, l1 TINYINT UNSIGNED, j1 TINYINT UNSIGNED,
              n2 TINYINT UNSIGNED, l2 TINYINT UNSIGNED, j2 TINYINT UNSIGNED,
              s TINYINT UNSIGNED,
              dme DOUBLE,
@@ -489,16 +479,15 @@ class DivalentAtom(AlkaliAtom):
              comment TINYTEXT,
              ref TINYTEXT,
              refdoi TINYTEXT
-            );"""
-            )
-            c.execute(
-                """CREATE INDEX compositeIndex
-            ON literatureDME (n1,l1,j1,n2,l2,j2,s); """
-            )
-        self.conn.commit()
+            )""",
+            self._parseLiteratureValues(),
+            """CREATE INDEX compositeIndex
+            ON literatureDME (n1,l1,j1,n2,l2,j2,s)""",
+        )
 
+    def _parseLiteratureValues(self):
         if self.literatureDMEfilename == "":
-            return 0  # no file specified for literature values
+            return []  # no file specified for literature values
 
         try:
             fn = open(
@@ -585,24 +574,7 @@ class DivalentAtom(AlkaliAtom):
                     )
                 i += 1
             fn.close()
-
-            try:
-                if i > 1:
-                    c.executemany(
-                        """INSERT INTO literatureDME
-                                        VALUES (?,?,?, ?,?,?,?
-                                                ?,?,?,?,?,?)""",
-                        literatureDME,
-                    )
-                    self.conn.commit()
-
-            except sqlite3.Error as e:
-                print(
-                    "Error while loading precalculated values into the database"
-                )
-                print(e)
-                print(literatureDME)
-                exit()
+            return literatureDME
 
         except IOError as e:
             print(
@@ -610,6 +582,7 @@ class DivalentAtom(AlkaliAtom):
                 + self.literatureDMEfilename
             )
             print(e)
+            return []
 
     def getLiteratureDME(self, n1, l1, j1, n2, l2, j2, s=0):
         """
