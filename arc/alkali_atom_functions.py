@@ -265,6 +265,8 @@ class AlkaliAtom(object):
                 print(e)
         # save to SQLite database
         try:
+            # lock the database, so that only one process creates the table
+            c.execute("BEGIN IMMEDIATE")
             c.execute(
                 """SELECT COUNT(*) FROM sqlite_master
                             WHERE type='table' AND name='dipoleME';"""
@@ -285,7 +287,7 @@ class AlkaliAtom(object):
                     c.executemany(
                         "INSERT INTO dipoleME VALUES (?,?,?,?,?,?,?)", data
                     )
-                self.conn.commit()
+            self.conn.commit()
         except sqlite3.Error as e:
             print("Error while loading precalculated values into the database")
             print(e)
@@ -317,6 +319,8 @@ class AlkaliAtom(object):
                 print(e)
         # save to SQLite database
         try:
+            # lock the database, so that only one process creates the table
+            c.execute("BEGIN IMMEDIATE")
             c.execute(
                 """SELECT COUNT(*) FROM sqlite_master
                             WHERE type='table' AND name='quadrupoleME';"""
@@ -337,7 +341,7 @@ class AlkaliAtom(object):
                     c.executemany(
                         "INSERT INTO quadrupoleME VALUES (?,?,?,?,?,?,?)", data
                     )
-                self.conn.commit()
+            self.conn.commit()
         except sqlite3.Error as e:
             print("Error while loading precalculated values into the database")
             print(e)
@@ -379,7 +383,7 @@ class AlkaliAtom(object):
     def _databaseInit(self):
         # SQL connection and cursor
         self.conn = sqlite3.connect(
-            os.path.join(self.dataFolder, self.precalculatedDB)
+            os.path.join(self.dataFolder, self.precalculatedDB), timeout=30
         )
 
     def getPressure(self, temperature: float) -> float:
@@ -1096,7 +1100,7 @@ class AlkaliAtom(object):
         )
 
         c.execute(
-            """ INSERT INTO dipoleME VALUES (?,?,?, ?,?,?, ?)""",
+            """ INSERT OR IGNORE INTO dipoleME VALUES (?,?,?, ?,?,?, ?)""",
             [n1, l1, j1_x2, n2, l2, j2_x2, dipoleElement],
         )
 
@@ -1201,7 +1205,7 @@ class AlkaliAtom(object):
         )
 
         c.execute(
-            """ INSERT INTO quadrupoleME VALUES (?,?,?,?,?,?, ?)""",
+            """ INSERT OR IGNORE INTO quadrupoleME VALUES (?,?,?,?,?,?, ?)""",
             [n1, l1, j1_x2, n2, l2, j2_x2, quadrupoleElement],
         )
 

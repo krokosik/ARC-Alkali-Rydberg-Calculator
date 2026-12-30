@@ -154,6 +154,8 @@ class DivalentAtom(AlkaliAtom):
                 print(e)
         # save to SQLite database
         try:
+            # lock the database, so that only one process creates the table
+            c.execute("BEGIN IMMEDIATE")
             c.execute(
                 """SELECT COUNT(*) FROM sqlite_master
                             WHERE type='table' AND name='dipoleME';"""
@@ -174,7 +176,7 @@ class DivalentAtom(AlkaliAtom):
                     c.executemany(
                         "INSERT INTO dipoleME VALUES (?,?,?,?,?,?,?,?)", data
                     )
-                self.conn.commit()
+            self.conn.commit()
         except sqlite3.Error as e:
             print("Error while loading precalculated values into the database")
             print(e)
@@ -206,6 +208,8 @@ class DivalentAtom(AlkaliAtom):
                 print(e)
         # save to SQLite database
         try:
+            # lock the database, so that only one process creates the table
+            c.execute("BEGIN IMMEDIATE")
             c.execute(
                 """SELECT COUNT(*) FROM sqlite_master
                             WHERE type='table' AND name='quadrupoleME';"""
@@ -227,7 +231,7 @@ class DivalentAtom(AlkaliAtom):
                         "INSERT INTO quadrupoleME VALUES (?,?,?,?,?,?,?,?)",
                         data,
                     )
-                self.conn.commit()
+            self.conn.commit()
         except sqlite3.Error as e:
             print("Error while loading precalculated values into the database")
             print(e)
@@ -296,7 +300,7 @@ class DivalentAtom(AlkaliAtom):
 
     def _databaseInit(self):
         self.conn = sqlite3.connect(
-            os.path.join(self.dataFolder, self.precalculatedDB)
+            os.path.join(self.dataFolder, self.precalculatedDB), timeout=30
         )
         c = self.conn.cursor()
 
@@ -456,7 +460,7 @@ class DivalentAtom(AlkaliAtom):
         )
 
         c.execute(
-            """ INSERT INTO dipoleME VALUES (?,?,?, ?,?,?, ?, ?)""",
+            """ INSERT OR IGNORE INTO dipoleME VALUES (?,?,?, ?,?,?, ?, ?)""",
             [n1, l1, j1, n2, l2, j2, s, dipoleElement],
         )
         self.conn.commit()
@@ -775,7 +779,7 @@ class DivalentAtom(AlkaliAtom):
         )
 
         c.execute(
-            """ INSERT INTO quadrupoleME VALUES (?,?,?, ?,?,?,?, ?)""",
+            """ INSERT OR IGNORE INTO quadrupoleME VALUES (?,?,?, ?,?,?,?, ?)""",
             [n1, l1, j1, n2, l2, j2, s, quadrupoleElement],
         )
         self.conn.commit()
