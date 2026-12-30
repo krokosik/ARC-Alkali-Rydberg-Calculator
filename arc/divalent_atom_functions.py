@@ -237,6 +237,7 @@ class DivalentAtom(AlkaliAtom):
             print(e)
             exit()
 
+        rows = []
         if self.levelDataFromNIST == "":
             print(
                 "NIST level data file not specified."
@@ -246,18 +247,18 @@ class DivalentAtom(AlkaliAtom):
             levels = self._parseLevelsFromNIST(
                 os.path.join(self.dataFolder, self.levelDataFromNIST)
             )
-            br = 0
-            while br < len(levels):
-                self._addEnergy(*levels[br])
-                br = br + 1
-            try:
-                self.conn.commit()
-            except sqlite3.Error as e:
-                print(
-                    "Error while loading precalculated values into the database"
-                )
-                print(e)
-                exit()
+            rows = [self._energyLevelRow(*level) for level in levels]
+        self._updateTable(
+            "energyLevel",
+            """(n TINYINT UNSIGNED, l TINYINT UNSIGNED, j TINYINT UNSIGNED,
+             s TINYINT UNSIGNED,
+             energy DOUBLE,
+             PRIMARY KEY (n, l, j, s)
+            )""",
+            rows,
+        )
+        for row in rows:
+            self.NISTdataLevels = max(self.NISTdataLevels, row[0])
 
         self._readLiteratureValues()
 
@@ -265,12 +266,10 @@ class DivalentAtom(AlkaliAtom):
         data = np.loadtxt(fileData, delimiter=",", usecols=(0, 1, 3, 2, 4))
         return data
 
-    def _addEnergy(self, n, l, j, s, energy):
+    def _energyLevelRow(self, n, l, j, s, energy):
         """
-        Adds energy level relative to
-
-        NOTE:
-        Requres changes to be commited to the sql database afterwards!
+        Converts a level from the data file to a row of the energyLevel table,
+        which stores the energy in eV relative to the ionisation threshold
 
         Args:
             n: principal quantum number
@@ -279,49 +278,16 @@ class DivalentAtom(AlkaliAtom):
             s: spin quantum number
             energy: energy in cm^-1 relative to the ground state
         """
-        c = self.conn.cursor()
-        c.execute(
-            "INSERT INTO energyLevel VALUES (?,?,?,?,?)",
-            (
-                round(n),
-                round(l),
-                round(j),
-                round(s),
-                energy
-                * 1.0e2
-                * physical_constants[
-                    "inverse meter-electron volt relationship"
-                ][0]
-                - self.ionisationEnergy,
-            ),
+        return (
+            round(n),
+            round(l),
+            round(j),
+            round(s),
+            energy
+            * 1.0e2
+            * physical_constants["inverse meter-electron volt relationship"][0]
+            - self.ionisationEnergy,
         )
-        self.NISTdataLevels = max(self.NISTdataLevels, round(n))
-        # saves energy in eV
-
-    def _databaseInit(self):
-        self.conn = sqlite3.connect(
-            os.path.join(self.dataFolder, self.precalculatedDB), timeout=30
-        )
-        c = self.conn.cursor()
-
-        # create space for storing NIST/literature energy levels
-        c.execute(
-            """SELECT COUNT(*) FROM sqlite_master
-                        WHERE type='table' AND name='energyLevel';"""
-        )
-        if c.fetchone()[0] != 0:
-            c.execute("""DROP TABLE energyLevel""")
-        # create fresh table
-        c.execute(
-            """CREATE TABLE IF NOT EXISTS energyLevel
-             (n TINYINT UNSIGNED, l TINYINT UNSIGNED, j TINYINT UNSIGNED,
-             s TINYINT UNSIGNED,
-             energy DOUBLE,
-             PRIMARY KEY (n, l, j, s)
-            ) """
-        )
-
-        self.conn.commit()
 
     def getEnergy(self, n, l, j, s=None):
         if s is None:
