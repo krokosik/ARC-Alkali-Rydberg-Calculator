@@ -69,40 +69,61 @@ __all__ = [
 ]
 
 
+def _isDataFolderCurrent():
+    try:
+        with open(os.path.join(DPATH, "version.txt"), "r") as f:
+            return int(f.readline()) == __arc_data_version__
+    except (IOError, ValueError):  # not there yet, or not written completely
+        return False
+
+
+def _copyDataFile(source, folder):
+    """Copies a file so that other processes never see an incomplete copy."""
+    target = os.path.join(folder, os.path.basename(source))
+    shutil.copyfile(source, target + ".tmp")
+    os.replace(target + ".tmp", target)
+
+
 def setup_data_folder():
     """Setup the data folder in the users home directory."""
-    if not os.path.exists(DPATH):
-        os.makedirs(DPATH)
+    if _isDataFolderCurrent():
+        return
 
-    # check what is the local version of data
-    copyDataLocally = True
-    versionFile = os.path.join(DPATH, "version.txt")
-    if os.path.exists(versionFile):
-        with open(versionFile, "r") as f:
-            version = int(f.readline())
-        if version == __arc_data_version__:
-            copyDataLocally = False
+    os.makedirs(DPATH, exist_ok=True)
+    # Only one process copies the files, and the others wait for it. The lock is
+    # an empty SQLite database, because SQLite has file locks on all platforms
+    # and releases them also when a process is killed.
+    lock = sqlite3.connect(os.path.join(DPATH, "setup.lock"), timeout=300)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+        # another process may have copied the files in the meantime
+        if _isDataFolderCurrent():
+            return
 
-    if copyDataLocally:
+        # Without the version file, the next start repeats an interrupted copy.
+        versionFile = os.path.join(DPATH, "version.txt")
+        if os.path.exists(versionFile):
+            os.remove(versionFile)
+
         dataFolder = os.path.join(
             os.path.dirname(os.path.realpath(__file__)), "data"
         )
         for fn in os.listdir(dataFolder):
             if os.path.isfile(os.path.join(dataFolder, fn)):
-                shutil.copy(os.path.join(dataFolder, fn), DPATH)
+                _copyDataFile(os.path.join(dataFolder, fn), DPATH)
 
         dataFolder = os.path.join(dataFolder, "refractive_index_data")
         refractiveIndexData = os.path.join(DPATH, "refractive_index_data")
-
-        if not os.path.exists(refractiveIndexData):
-            os.makedirs(refractiveIndexData)
+        os.makedirs(refractiveIndexData, exist_ok=True)
 
         for fn in os.listdir(dataFolder):
             if os.path.isfile(os.path.join(dataFolder, fn)):
-                shutil.copy(os.path.join(dataFolder, fn), refractiveIndexData)
+                _copyDataFile(os.path.join(dataFolder, fn), refractiveIndexData)
 
         with open(versionFile, "w") as f:
             f.write("%d" % __arc_data_version__)
+    finally:
+        lock.close()
 
 
 class AlkaliAtom(object):
